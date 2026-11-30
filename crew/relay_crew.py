@@ -8,14 +8,19 @@
 
 Where AP2 / x402 setups break, and what this process does instead:
 
+  Authorization. A mandate must name the agent and the particular
+  purchase. One open mandate per taskId until receipt, refund, or expiry.
+  Authenticity. A later request is accepted only when the agent, the
+  purchase, the payee, and both units match that mandate.
+  Accountability. Events are append-only and hashed to the previous
+  line, so a bad payment can be told from the one the user allowed.
+
   Unit drift. USD cents and USDC base units (6 decimals) are different
   types. They are converted at the boundary and never compared raw.
   Missing taskId. A mandate without a taskId is refused. Every webhook
   carries the same taskId.
   Keys in the prompt path. A private key, seed, or 32-byte hex is
   refused. This process has no signing code.
-  Overlapping mandates. A taskId may have one open mandate. The next
-  one waits until that mandate has a receipt, a refund, or an expiry.
   Samples are not production. CREW_MODE defaults to demo. Demo never
   releases funds. Live mode has to be set on purpose.
 
@@ -39,6 +44,7 @@ import urllib.error
 import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
 
 USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
 TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
@@ -162,6 +168,8 @@ class Store:
               ref TEXT NOT NULL,
               provider TEXT NOT NULL,
               wallet TEXT NOT NULL,
+              agent TEXT NOT NULL,
+              reference TEXT NOT NULL,
               usd_cents INTEGER NOT NULL,
               spread_bps INTEGER NOT NULL,
               usdc_units INTEGER NOT NULL,
@@ -175,7 +183,9 @@ class Store:
               task_id TEXT NOT NULL,
               status TEXT NOT NULL,
               at INTEGER NOT NULL,
-              note TEXT
+              note TEXT,
+              prev_hash TEXT NOT NULL,
+              entry_hash TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS outbox (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -198,6 +208,20 @@ class Store:
         self.db.execute(OPEN_INDEX)
         self.db.commit()
 
+    def trail_intact(self, task_id: str) -> bool:
+        prev = "0" * 64
+        rows = self.db.execute(
+            "SELECT task_id, status, at, note, prev_hash, entry_hash FROM events WHERE task_id = ? ORDER BY id",
+            (task_id,),
+        )
+        for row in rows:
+            payload = "|".join((prev, row["task_id"], row["status"], str(row["at"]), row["note"] or ""))
+            digest = hashlib.sha256(payload.encode()).hexdigest()
+            if row["prev_hash"] != prev or row["entry_hash"] != digest:
+                return False
+            prev = digest
+        return True
+
     def meta_get(self, key: str, default: str | None = None) -> str | None:
         row = self.db.execute("SELECT v FROM meta WHERE k = ?", (key,)).fetchone()
         return row["v"] if row else default
@@ -215,9 +239,16 @@ class Store:
         ).fetchone()
 
     def add_event(self, task_id: str, status: str, now: int, note: str = "") -> None:
+        previous = self.db.execute(
+            "SELECT entry_hash FROM events WHERE task_id = ? ORDER BY id DESC LIMIT 1",
+            (task_id,),
+        ).fetchone()
+        prev_hash = previous["entry_hash"] if previous else "0" * 64
+        payload = "|".join((prev_hash, task_id, status, str(now), note))
+        entry_hash = hashlib.sha256(payload.encode()).hexdigest()
         self.db.execute(
-            "INSERT INTO events(task_id, status, at, note) VALUES(?, ?, ?, ?)",
-            (task_id, status, now, note),
+            "INSERT INTO events(task_id, status, at, note, prev_hash, entry_hash) VALUES(?, ?, ?, ?, ?, ?)",
+            (task_id, status, now, note, prev_hash, entry_hash),
         )
         body = None
         row = self.db.execute("SELECT * FROM mandates WHERE task_id = ? ORDER BY created_at DESC LIMIT 1", (task_id,)).fetchone()
@@ -238,6 +269,8 @@ def canonical_event(row, status: str, now: int, note: str) -> dict:
         "usdc_units": row["usdc_units"],
         "unit": "usdc-base-6",
         "wallet": row["wallet"],
+        "agent": row["agent"],
+        "reference": row["reference"],
         "ref": row["ref"],
         "note": note,
         "at": now,
@@ -273,6 +306,10 @@ class Crew:
             raise CrewError("Enter a nonzero Base wallet address with 40 hex characters after 0x.")
         if self.mode == "live" and wallet.lower() == SAMPLE_WALLET:
             raise CrewError("The sample wallet is not a production destination.", 409)
+        agent = str(payload.get("agent") or "").strip()
+        reference = str(payload.get("reference") or "").strip()
+        if not agent or not reference or len(agent) > 80 or len(reference) > 80:
+            raise CrewError("Authorization missing. Name the agent and the particular purchase.")
         with self.store.lock:
             if self.store.open_mandate(task_id) is not None:
                 raise CrewError("This taskId already has an open mandate. Wait for a receipt.", 409)
@@ -281,9 +318,9 @@ class Crew:
             try:
                 self.store.db.execute(
                     """INSERT INTO mandates
-                       (id, task_id, ref, provider, wallet, usd_cents, spread_bps, usdc_units, status, expires_at, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'awaiting_fiat', ?, ?)""",
-                    (mandate_id, task_id, ref, provider, wallet, terms["usd_cents"], terms["spread_bps"], terms["usdc_units"], now + QUOTE_TTL_MS, now),
+                       (id, task_id, ref, provider, wallet, agent, reference, usd_cents, spread_bps, usdc_units, status, expires_at, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'awaiting_fiat', ?, ?)""",
+                    (mandate_id, task_id, ref, provider, wallet, agent, reference, terms["usd_cents"], terms["spread_bps"], terms["usdc_units"], now + QUOTE_TTL_MS, now),
                 )
             except sqlite3.IntegrityError as exc:
                 raise CrewError("This taskId already has an open mandate. Wait for a receipt.", 409) from exc
@@ -291,7 +328,79 @@ class Crew:
             self.store.db.commit()
         self.jobs["clerk"]["last_ok"] = now
         self.jobs["clerk"]["last_error"] = ""
-        return {"taskId": task_id, "ref": ref, "status": "awaiting_fiat", **terms, "wallet": wallet, "mode": self.mode}
+        return {"taskId": task_id, "ref": ref, "status": "awaiting_fiat", **terms, "wallet": wallet, "agent": agent, "reference": reference, "mode": self.mode}
+
+    def check_request(self, payload: dict, now: int | None = None) -> dict:
+        """Authenticity. The agent's request has to match the purchase the user named."""
+        reject_keys(payload)
+        now = int(now if now is not None else time.time() * 1000)
+        task_id = require_task_id(payload.get("taskId"))
+        with self.store.lock:
+            row = self.store.db.execute(
+                "SELECT * FROM mandates WHERE task_id = ? ORDER BY created_at DESC LIMIT 1",
+                (task_id,),
+            ).fetchone()
+            if row is None:
+                raise CrewError("No mandate for this taskId.", 404)
+            mismatches = []
+            if str(payload.get("agent") or "") != row["agent"]:
+                mismatches.append("agent")
+            if str(payload.get("reference") or "") != row["reference"]:
+                mismatches.append("reference")
+            wallet = str(payload.get("wallet") or row["wallet"]).strip()
+            if wallet.lower() != row["wallet"].lower():
+                mismatches.append("payee")
+            if payload.get("usd_cents") is not None and int(payload["usd_cents"]) != row["usd_cents"]:
+                mismatches.append("usd_cents")
+            if payload.get("usdc_units") is not None and int(payload["usdc_units"]) != row["usdc_units"]:
+                mismatches.append("usdc_units")
+            if mismatches:
+                note = "authenticity failed: " + ",".join(mismatches)
+                self.store.add_event(task_id, row["status"], now, note)
+                self.store.db.commit()
+                return {"authentic": False, "taskId": task_id, "mismatches": mismatches}
+            self.store.add_event(task_id, row["status"], now, "request matches the mandate")
+            self.store.db.commit()
+        return {"authentic": True, "taskId": task_id}
+
+    def account(self, task_id: str) -> dict:
+        """Accountability. Who allowed this, what was asked, and whether the log still matches."""
+        task_id = require_task_id(task_id)
+        with self.store.lock:
+            row = self.store.db.execute(
+                "SELECT * FROM mandates WHERE task_id = ? ORDER BY created_at DESC LIMIT 1",
+                (task_id,),
+            ).fetchone()
+            if row is None:
+                raise CrewError("No mandate for this taskId.", 404)
+            events = self.store.db.execute(
+                "SELECT status, at, note, entry_hash FROM events WHERE task_id = ? ORDER BY id",
+                (task_id,),
+            ).fetchall()
+            intact = self.store.trail_intact(task_id)
+        last = events[-1]["note"] if events else ""
+        if last == "request matches the mandate":
+            authentic = True
+        elif last.startswith("authenticity failed"):
+            authentic = False
+        else:
+            authentic = None
+        return {
+            "authorization": {
+                "taskId": row["task_id"],
+                "agent": row["agent"],
+                "reference": row["reference"],
+                "wallet": row["wallet"],
+                "usd_cents": row["usd_cents"],
+                "usdc_units": row["usdc_units"],
+            },
+            "authenticity": authentic,
+            "accountability": {
+                "intact": intact,
+                "status": row["status"],
+                "events": [{"status": item["status"], "at": item["at"], "note": item["note"]} for item in events],
+            },
+        }
 
     def expire_due(self, now: int | None = None) -> int:
         now = int(now if now is not None else time.time() * 1000)
@@ -355,6 +464,8 @@ class Crew:
             status = transition(status, "released")
             receipt = {
                 "taskId": row["task_id"],
+                "agent": row["agent"],
+                "reference": row["reference"],
                 "usdc_units": paid_units,
                 "unit": "usdc-base-6",
                 "usd_cents": row["usd_cents"],
@@ -518,12 +629,19 @@ def make_handler(crew: Crew, token: str):
                 return self._send(200, {"mandates": crew.list_mandates()})
             if self.path == "/rules":
                 return self._send(200, {"rules": [
+                    "Authorization: name the agent and the particular purchase. One open mandate per taskId.",
+                    "Authenticity: a request must match that agent, purchase, payee, and both units.",
+                    "Accountability: events are append-only and hashed to the previous line.",
                     "Convert USD cents to USDC base units before any comparison.",
-                    "Every mandate and webhook includes taskId.",
                     "Private keys are refused. This process does not sign.",
-                    "One open mandate per taskId until receipt, refund, or expiry.",
                     "Demo mode never releases. Live mode is explicit.",
                 ]})
+            if self.path.startswith("/account?"):
+                task_id = parse_qs(urlparse(self.path).query).get("taskId", [""])[0]
+                try:
+                    return self._send(200, crew.account(task_id))
+                except CrewError as exc:
+                    return self._send(exc.status, {"error": str(exc)})
             self._send(404, {"error": "not found"})
 
         def do_POST(self):
@@ -532,6 +650,8 @@ def make_handler(crew: Crew, token: str):
             try:
                 if self.path == "/mandates":
                     return self._send(201, crew.create_mandate(self._read_json()))
+                if self.path == "/check":
+                    return self._send(200, crew.check_request(self._read_json()))
                 self._send(404, {"error": "not found"})
             except CrewError as exc:
                 self._send(exc.status, {"error": str(exc)})

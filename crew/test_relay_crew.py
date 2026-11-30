@@ -15,7 +15,10 @@ def fresh(mode="demo"):
 
 
 def mandate(task="task-1", usd="100.00", wallet="0x2222222222222222222222222222222222222222"):
-    return {"taskId": task, "usd": usd, "provider": "wise", "wallet": wallet}
+    return {
+        "taskId": task, "usd": usd, "provider": "wise", "wallet": wallet,
+        "agent": "agent-relay", "reference": "order-100",
+    }
 
 
 class UnitDrift(unittest.TestCase):
@@ -132,6 +135,44 @@ class Notifier(unittest.TestCase):
         self.assertEqual(bot.deliver_outbox(post), 1)
         self.assertEqual(bot.deliver_outbox(post), 0)
         self.assertEqual(len(seen), 1)
+
+
+class Authority(unittest.TestCase):
+    def test_a_mandate_must_name_the_agent_and_the_purchase(self):
+        bot = fresh()
+        payload = mandate()
+        del payload["agent"]
+        del payload["reference"]
+        with self.assertRaises(crew.CrewError) as caught:
+            bot.create_mandate(payload)
+        self.assertIn("Authorization", str(caught.exception))
+
+    def test_a_different_purchase_is_not_authentic_and_does_not_release(self):
+        bot = fresh("live")
+        made = bot.create_mandate(mandate(), now=5_000)
+        result = bot.check_request({
+            "taskId": "task-1", "agent": "agent-relay", "reference": "some-other-order",
+            "wallet": made["wallet"], "usd_cents": made["usd_cents"], "usdc_units": made["usdc_units"],
+        }, now=6_000)
+        self.assertFalse(result["authentic"])
+        self.assertIn("reference", result["mismatches"])
+        status = bot.store.db.execute("SELECT status FROM mandates").fetchone()["status"]
+        self.assertEqual(status, "awaiting_fiat")
+
+    def test_a_matching_request_is_authentic_and_the_log_survives(self):
+        bot = fresh()
+        made = bot.create_mandate(mandate(), now=5_000)
+        result = bot.check_request({
+            "taskId": "task-1", "agent": made["agent"], "reference": made["reference"],
+            "wallet": made["wallet"], "usd_cents": made["usd_cents"], "usdc_units": made["usdc_units"],
+        }, now=6_000)
+        self.assertTrue(result["authentic"])
+        record = bot.account("task-1")
+        self.assertEqual(record["authorization"]["reference"], "order-100")
+        self.assertTrue(record["authenticity"])
+        self.assertTrue(record["accountability"]["intact"])
+        bot.store.db.execute("UPDATE events SET note = 'edited' WHERE task_id = 'task-1'")
+        self.assertFalse(bot.store.trail_intact("task-1"))
 
 
 if __name__ == "__main__":

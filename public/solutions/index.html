@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relay by NightShift Pay</title>
+<style>
+:root{color-scheme:light;--ink:#142923;--muted:#536761;--line:#d9e3dc;--paper:#fff;--lime:#dcfa83;--forest:#143c31;--canvas:#f3f6ef}
+*{box-sizing:border-box}body{margin:0;background:var(--canvas);color:var(--ink);font:16px/1.5 system-ui,sans-serif}button,input,select{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #367357;outline-offset:3px}[hidden]{display:none!important}
+header{border-bottom:1px solid var(--line);background:var(--paper)}nav,main{width:min(100% - 32px,1080px);margin:auto}nav{height:74px;display:flex;justify-content:space-between;align-items:center}.brand{display:flex;align-items:center;gap:12px;font-size:23px;font-weight:800;letter-spacing:-.05em}.mark{display:grid;place-items:center;width:36px;height:36px;border-radius:10px;background:var(--lime);font-size:24px}.badge{border:1px solid var(--line);border-radius:99px;padding:6px 12px;font-size:13px;font-weight:700}
+main{padding:50px 0 32px}.intro{margin-bottom:32px}h1,h2,p{margin:0}h1{font-size:clamp(38px,7vw,66px);line-height:1.02;letter-spacing:-.065em}.intro p{margin-top:12px;color:var(--muted)}.grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:24px;align-items:start}.card{background:var(--paper);border:1px solid var(--line);border-radius:20px;padding:24px}.card h2{font-size:22px;letter-spacing:-.04em;margin-bottom:20px}label{display:block;font-size:14px;font-weight:700;margin:16px 0 6px}input,select{width:100%;min-width:0;background:#f8faf6;color:var(--ink);border:1px solid var(--line);padding:12px;border-radius:10px}.amount{display:flex;align-items:center;border:1px solid var(--line);border-radius:12px;background:#f8faf6;padding-right:14px;font-weight:700}.amount input{border:0;background:transparent;font-size:32px;font-weight:750;letter-spacing:-.04em}.help{font-size:13px;color:var(--muted);margin-top:6px}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.button{background:var(--lime);border:1px solid transparent;border-radius:10px;color:var(--ink);font-weight:750;padding:12px 16px}.button.secondary{background:var(--paper);border-color:var(--line)}.button.primary{width:100%;margin-top:20px}.error{color:#9b2922;font-size:14px;margin-top:8px}.summary{position:relative;overflow:hidden;background:var(--forest);color:#fff;border-radius:20px;padding:24px;margin-bottom:16px}.summary h2{font-size:14px;font-weight:650;color:#e1f0e7}.total{font-size:clamp(30px,6vw,48px);font-weight:780;letter-spacing:-.055em;overflow-wrap:anywhere;margin:8px 0 14px}.total small{font-size:16px;color:var(--lime);letter-spacing:0}.summary dl{margin:0}.summary dl>div,.receipt{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid #ffffff35}.summary dd{margin:0;text-align:right;font-weight:650}.status{display:inline-block;border-radius:99px;background:#eaf3e6;padding:5px 10px;font-size:13px;font-weight:750;margin-bottom:14px}.receipt{border-color:var(--line);font-size:14px}.receipt span:last-child{text-align:right;overflow-wrap:anywhere}.activity h2{margin-bottom:10px}.activity ol{padding-left:20px;margin:0}.activity li{margin:5px 0;font-size:14px}.foot{margin-top:22px;color:var(--muted);font-size:13px}.stack{display:grid;gap:10px}.stack p{color:var(--muted)}.history{margin-top:16px}.history select{margin-top:8px}
+@media(max-width:720px){main{padding-top:32px}.grid{grid-template-columns:1fr;gap:16px}.card,.summary{padding:20px}.intro{margin-bottom:24px}}@media(max-width:360px){nav,main{width:calc(100% - 24px)}.card,.summary{padding:16px}}
+a.button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;text-decoration:none}a.button:hover{filter:brightness(.96)}a.button:focus-visible{outline:3px solid #367357;outline-offset:3px}.solution-links{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:24px}
+
+.layers{display:grid;gap:8px;margin-top:14px}.layers article{border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:#f8faf6}.layers strong{display:block;font-size:14px}.layers span{color:var(--muted);font-size:14px}.breaks{margin:10px 0 0;padding-left:18px}.breaks li{margin:6px 0;font-size:14px}.night-shift{margin:0 0 22px}
+</style>
+</head>
+<body>
+<header><nav aria-label="Application"><div class="brand"><span class="mark" aria-hidden="true">↗</span> Relay <span style="font-weight:600;font-size:14px;letter-spacing:0;color:#536761">by NightShift Pay</span></div><span class="badge">ZP2P · 1%</span></nav></header>
+<main>
+  <nav class="solution-links" aria-label="Solutions" style="width:100%;height:auto"><a class="button secondary" href="/">NightShift Collective</a><a class="button" href="/age-verify/">Age Verify</a></nav>
+  <div class="intro"><h1>USD to USDC</h1><p>Quote in dollars. The ZP2P plan keeps 1% and records 99% for the recipient. The night shift under this is the crew that stays up after the browser closes. This page does not charge the card or buy USDC.</p></div>
+  <section class="card night-shift" id="night-shift" aria-labelledby="shift-title">
+    <h2 id="shift-title">The night shift</h2>
+    <p class="help">One Python process. Five jobs. It matches a quote to a Base transfer and sends one signed notice. It does not hold a key, a card, or a name. Default mode is demo, and demo never releases.</p>
+    <div class="layers">
+      <article><strong>Clerk</strong><span>Locks the quote for 15 minutes, between $5 and $500. A mandate without a taskId is refused.</span></article>
+      <article><strong>Expiry</strong><span>Closes a mandate when the lock ends, so the same task can open another.</span></article>
+      <article><strong>Listener</strong><span>Reads USDC transfers on Base. It has no way to send one.</span></article>
+      <article><strong>Reconciler</strong><span>Compares USDC base units, never raw cents. An exact amount can release in live mode. A short payment stays open. An extra payment stops.</span></article>
+      <article><strong>Notifier</strong><span>One signed webhook per change, carrying the same taskId. The same event does not post twice.</span></article>
+    </div>
+    <h2 style="margin:18px 0 0;font-size:18px">Where this breaks</h2>
+    <ul class="breaks">
+      <li>Comparing a dollar-cent limit to a USDC base-unit transfer.</li>
+      <li>A payload with no taskId, so the merchant cannot match it.</li>
+      <li>A private key in the request. The crew refuses it. There is no signing code in the process.</li>
+      <li>A second open mandate on the same taskId before a receipt.</li>
+      <li>Treating the demo as production. Live mode is a setting you turn on, not the default.</li>
+    </ul>
+  </section>
+  <div class="grid">
+    <div>
+      <section class="card" aria-labelledby="checkout-title">
+        <h2 id="checkout-title" tabindex="-1">Create a payment order</h2>
+        <form id="quote">
+          <label for="usd">You send</label>
+          <div class="amount"><input id="usd" name="usd" inputmode="decimal" value="100.00" required aria-describedby="limits"><span>USD</span></div>
+          <p class="help" id="limits">$5.00 to $500.00 per order</p>
+          <label for="provider">Payment method</label>
+          <select id="provider" name="provider"><option value="venmo">Venmo</option><option value="cashapp">Cash App</option><option value="wise">Wise</option><option value="revolut">Revolut</option></select>
+          <label for="wallet">Recipient wallet on Base</label>
+          <input id="wallet" name="wallet" placeholder="0x…" spellcheck="false" autocomplete="off" required>
+          <div class="actions"><button type="button" class="button secondary" id="sample">Use sample wallet</button></div>
+          <p class="error" id="form-error" role="alert"></p>
+          <button class="button primary" type="submit">Lock demo quote</button>
+        </form>
+        <div id="order" hidden>
+          <div class="status" id="status" role="status"></div>
+          <div class="receipt"><span>Order reference</span><span id="ref"></span></div>
+          <div class="receipt"><span>Recipient wallet</span><span id="recipient"></span></div>
+          <div class="receipt"><span>Quote expires</span><span id="expires"></span></div>
+          <div class="stack"><p id="instruction"></p><div id="order-actions" class="actions"></div></div>
+          <p class="error" id="order-error" role="alert"></p>
+          <button class="button secondary" type="button" id="new-order">New order</button>
+        </div>
+      </section>
+      <section class="card history" id="history" hidden><label for="saved">Saved orders</label><select id="saved"></select></section>
+    </div>
+    <div>
+      <section class="summary" aria-labelledby="summary-title">
+        <h2 id="summary-title">You receive</h2>
+        <p class="total"><span id="received">—</span> <small>USDC</small></p>
+        <dl><div><dt>Network</dt><dd>Base</dd></div><div><dt>Payment method</dt><dd id="method"></dd></div><div><dt>Quote spread</dt><dd id="spread"></dd></div><div><dt>Rate lock</dt><dd>15 minutes</dd></div></dl>
+      </section>
+      <section class="card activity" aria-labelledby="activity-title">
+        <h2 id="activity-title">Order activity</h2>
+        <p class="help" id="empty">Lock a quote to see its history.</p>
+        <ol id="events"></ol>
+        <div id="ledger" hidden><h3>Settlement ledger</h3><div id="entries"></div></div>
+      </section>
+    </div>
+  </div>
+  <p class="foot">Plan zp2p-x402. Protocol fee 1%. Merchant share 99%. Stripe product prod_Vimg9QJwRIe587. No card is charged here. <a href="https://nightshiftcollective.net/">NightShift Collective</a></p>
+</main>
+<script>
+'use strict';
+const providers = { venmo: ['Venmo', 80], cashapp: ['Cash App', 95], wise: ['Wise', 55], revolut: ['Revolut', 65] };
+const labels = {
+  created: 'Created', quoted: 'Quote locked', awaiting_fiat: 'Awaiting payment',
+  proof_pending: 'Proof pending', proof_failed: 'Proof failed', filled: 'Fill confirmed',
+  challenged: 'Challenged', released: 'Released', refunded: 'Refunded', expired: 'Expired'
+};
+const allowed = {
+  created: ['quoted'], quoted: ['awaiting_fiat'], awaiting_fiat: ['proof_pending', 'expired'],
+  proof_pending: ['filled', 'proof_failed'], proof_failed: ['challenged', 'expired'],
+  filled: ['released'], challenged: ['released', 'refunded']
+};
+const storageKey = 'relay-sandbox-v1';
+const quoteTtl = 15 * 60 * 1000;
+const walletPattern = /^0x[0-9a-fA-F]{40}$/;
+const usdFormat = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+const usdcFormat = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+const usd = cents => usdFormat.format(cents / 100);
+const usdc = units => usdcFormat.format(units / 1000000);
+function quote(amount, provider) {
+  const [whole, fraction = ''] = amount.split('.');
+  const cents = /^\d{1,3}(\.\d{1,2})?$/.test(amount)
+    ? Number(whole) * 100 + Number(fraction.padEnd(2, '0')) : 0;
+  if (cents < 500 || cents > 50000) throw new Error('Enter an amount from $5.00 to $500.00 with up to two decimals.');
+  if (!Object.hasOwn(providers, provider)) throw new Error('Choose a payment method.');
+  const spreadBps = providers[provider][1];
+  return { cents, spreadBps, units: cents * (10000 - spreadBps) };
+}
+function transition(order, next, now) {
+  if (!allowed[order.status]?.includes(next)) throw new Error('This action is no longer available.');
+  return { ...order, status: next, events: [...order.events, { status: next, at: now }] };
+}
+const protocol = {
+  create(input, now = Date.now()) {
+    const terms = quote(input.amount, input.provider);
+    if (!walletPattern.test(input.wallet) || /^0x0{40}$/.test(input.wallet)) {
+      throw new Error('Enter a nonzero Base wallet address with 40 hexadecimal characters after 0x.');
+    }
+    const id = crypto.randomUUID();
+    const created = {
+      id, ref: id.split('-')[0].toUpperCase(), provider: input.provider, wallet: input.wallet,
+      ...terms, status: 'created', expiresAt: now + quoteTtl, ledger: [],
+      events: [{ status: 'created', at: now }]
+    };
+    return transition(transition(created, 'quoted', now), 'awaiting_fiat', now);
+  },
+  expire(order, now = Date.now()) {
+    const expirable = order.status === 'awaiting_fiat' || order.status === 'proof_failed';
+    return expirable && now >= order.expiresAt ? transition(order, 'expired', now) : order;
+  },
+  submitProof(order, now = Date.now()) {
+    return transition(this.expire(order, now), 'proof_pending', now);
+  },
+  resolveSimulatedFill(order, verified, now = Date.now()) {
+    const resolved = transition(order, verified ? 'filled' : 'proof_failed', now);
+    return verified ? this.release(resolved, now) : resolved;
+  },
+  openChallenge(order, now = Date.now()) {
+    return transition(this.expire(order, now), 'challenged', now);
+  },
+  release(order, now = Date.now()) {
+    return {
+      ...transition(order, 'released', now),
+      ledger: [{ entry: 'USD in', value: usd(order.cents) }, { entry: 'USDC out', value: usdc(order.units) + ' USDC' }]
+    };
+  },
+  refund(order, now = Date.now()) {
+    return transition(order, 'refunded', now);
+  }
+};
+const $ = id => document.getElementById(id);
+const set = (id, value) => { $(id).textContent = value; };
+let orders = [];
+let selected = null;
+try {
+  const saved = JSON.parse(localStorage.getItem(storageKey));
+  if (Array.isArray(saved?.orders)) {
+    orders = saved.orders;
+    selected = saved.selected;
+  }
+} catch { /* Storage is optional in the sandbox. */ }
+function save() {
+  try { localStorage.setItem(storageKey, JSON.stringify({ orders, selected })); }
+  catch { /* Keep the current session usable when storage is unavailable. */ }
+}
+function replace(next) {
+  orders = orders.map(order => order.id === next.id ? next : order);
+  save();
+}
+const current = () => orders.find(order => order.id === selected);
+function addAction(text, operation, primary = false) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = primary ? 'button' : 'button secondary';
+  button.textContent = text;
+  button.addEventListener('click', () => {
+    const order = current();
+    if (!order) return;
+    const fresh = protocol.expire(order);
+    if (fresh !== order) {
+      replace(fresh);
+      render();
+      return;
+    }
+    try {
+      replace(operation(fresh));
+      set('order-error', '');
+      render();
+      ($('order-actions').firstElementChild || $('new-order')).focus();
+    } catch (error) {
+      set('order-error', error.message);
+    }
+  });
+  $('order-actions').append(button);
+}
+function renderSummary(order) {
+  const provider = order?.provider ?? $('provider').value;
+  let terms = order;
+  if (!terms) {
+    try { terms = quote($('usd').value.trim(), provider); }
+    catch { /* Show an empty amount for invalid input. */ }
+  }
+  set('received', terms ? usdc(terms.units) : '—');
+  set('method', providers[provider][0]);
+  set('spread', (providers[provider][1] / 100).toFixed(2) + '%');
+}
+function render() {
+  let order = current();
+  if (order) {
+    const fresh = protocol.expire(order);
+    if (fresh !== order) replace(fresh);
+    order = fresh;
+  }
+  $('quote').hidden = Boolean(order);
+  $('order').hidden = !order;
+  $('history').hidden = orders.length === 0;
+  $('empty').hidden = Boolean(order);
+  $('ledger').hidden = !order?.ledger.length;
+  $('events').replaceChildren();
+  $('entries').replaceChildren();
+  $('order-actions').replaceChildren();
+  $('saved').replaceChildren(new Option('Choose an order', ''));
+  for (const saved of orders) $('saved').add(new Option(saved.ref + ' · ' + labels[saved.status], saved.id));
+  $('saved').value = order?.id ?? '';
+  set('checkout-title', order ? 'Payment order' : 'Create a payment order');
+  renderSummary(order);
+  if (!order) return;
+  set('status', labels[order.status]);
+  set('ref', order.ref);
+  set('recipient', order.wallet);
+  set('expires', new Date(order.expiresAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }));
+  const instructions = {
+    awaiting_fiat: 'Simulate sending ' + usd(order.cents) + ' with ' + providers[order.provider][0] + '.',
+    proof_pending: 'Choose the result the sandbox verifier returns.',
+    proof_failed: 'The sandbox verifier rejected the proof. Open a challenge before the quote expires.',
+    challenged: 'Choose how the sandbox resolves the challenged payment.',
+    released: 'The sandbox recorded the simulated USDC release.',
+    refunded: 'The sandbox recorded a simulated refund.',
+    expired: 'This quote expired. Create a fresh order to continue.'
+  };
+  set('instruction', instructions[order.status] ?? '');
+  if (order.status === 'awaiting_fiat') addAction('Simulate payment and submit proof', item => protocol.submitProof(item), true);
+  if (order.status === 'proof_pending') {
+    addAction('Simulate verified fill', item => protocol.resolveSimulatedFill(item, true), true);
+    addAction('Simulate failed proof', item => protocol.resolveSimulatedFill(item, false));
+  }
+  if (order.status === 'proof_failed') addAction('Open challenge', item => protocol.openChallenge(item), true);
+  if (order.status === 'challenged') {
+    addAction('Simulate release', item => protocol.release(item), true);
+    addAction('Simulate refund', item => protocol.refund(item));
+  }
+  for (const event of [...order.events].reverse()) {
+    const item = document.createElement('li');
+    item.textContent = labels[event.status] + ' · ' + new Date(event.at).toLocaleTimeString();
+    $('events').append(item);
+  }
+  for (const entry of order.ledger) {
+    const row = document.createElement('div');
+    row.className = 'receipt';
+    for (const value of [entry.entry, entry.value]) {
+      const cell = document.createElement('span');
+      cell.textContent = value;
+      row.append(cell);
+    }
+    $('entries').append(row);
+  }
+}
+$('sample').addEventListener('click', () => {
+  $('wallet').value = '0x1111111111111111111111111111111111111111';
+  $('wallet').focus();
+});
+$('quote').addEventListener('submit', event => {
+  event.preventDefault();
+  const data = new FormData(event.currentTarget);
+  try {
+    const order = protocol.create({
+      amount: data.get('usd').trim(), provider: data.get('provider'), wallet: data.get('wallet').trim()
+    });
+    orders.unshift(order);
+    selected = order.id;
+    save();
+    set('form-error', '');
+    render();
+    $('checkout-title').focus();
+  } catch (error) {
+    set('form-error', error.message);
+  }
+});
+$('new-order').addEventListener('click', () => {
+  selected = null;
+  save();
+  set('order-error', '');
+  render();
+  $('usd').focus();
+});
+$('saved').addEventListener('change', event => {
+  selected = event.target.value || null;
+  set('order-error', '');
+  save();
+  render();
+});
+$('usd').addEventListener('input', () => renderSummary());
+$('provider').addEventListener('change', () => renderSummary());
+setInterval(() => {
+  const now = Date.now();
+  const updated = orders.map(order => protocol.expire(order, now));
+  if (updated.some((order, index) => order !== orders[index])) {
+    orders = updated;
+    save();
+    render();
+  }
+}, 1000);
+render();
+</script>
+</body>
+</html>

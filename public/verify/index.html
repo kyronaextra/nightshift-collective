@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Relay — Age Verification</title>
+  <script defer src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+  <style>
+    :root { --bg: #0a0a0c; --card: #141418; --border: #2a2a30; --text: #f0f0f2; --muted: #a0a0a8; --accent: #ff4d8d; --success: #22c55e; --danger: #ef4444; --warning: #f59e0b; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+    .container { max-width: 480px; width: 100%; background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 32px 28px; box-shadow: 0 20px 60px rgba(0,0,0,0.4); }
+    .logo { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+    .logo-icon { width: 32px; height: 32px; background: linear-gradient(135deg, var(--accent), #ff7eb3); border-radius: 8px; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 18px; }
+    h1 { font-size: 24px; font-weight: 600; letter-spacing: -0.3px; }
+    .subtitle { color: var(--muted); font-size: 14px; margin-bottom: 28px; }
+    .upload-zone { border: 2px dashed var(--border); border-radius: 12px; padding: 40px 20px; text-align: center; cursor: pointer; transition: all 0.2s; margin-bottom: 20px; }
+    .upload-zone:hover, .upload-zone.dragover { border-color: var(--accent); background: rgba(255,77,141,0.05); }
+    .upload-zone input { display: none; }
+    .upload-zone p { color: var(--muted); font-size: 14px; margin-top: 8px; }
+    .preview-wrap { display: none; margin-bottom: 20px; text-align: center; }
+    .preview-wrap img { max-width: 100%; max-height: 280px; border-radius: 12px; border: 1px solid var(--border); }
+    .status { text-align: center; padding: 16px; border-radius: 12px; margin-bottom: 16px; display: none; }
+    .status.loading { background: #1a1a20; color: var(--muted); display: block; }
+    .status.success { background: rgba(34,197,94,0.12); color: var(--success); border: 1px solid rgba(34,197,94,0.3); display: block; }
+    .status.fail { background: rgba(239,68,68,0.12); color: var(--danger); border: 1px solid rgba(239,68,68,0.3); display: block; }
+    .status.warning { background: rgba(245,158,11,0.12); color: var(--warning); border: 1px solid rgba(245,158,11,0.3); display: block; }
+    .age-num { font-size: 48px; font-weight: 700; line-height: 1; margin: 8px 0; }
+    .disclaimer { font-size: 11px; color: var(--muted); line-height: 1.5; text-align: center; margin-top: 20px; }
+    button { width: 100%; padding: 14px; background: var(--accent); color: white; border: none; border-radius: 10px; font-size: 15px; font-weight: 600; cursor: pointer; display: none; }
+    button:hover { opacity: 0.92; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="logo"><div class="logo-icon">R</div><h1>Relay</h1></div>
+    <p class="subtitle">Upload a photo for age estimation. Accepted submissions are marked pending review and stored securely.</p>
+    <div class="upload-zone" id="dropzone"><input type="file" id="fileInput" accept="image/*"><strong>Click or drop a photo</strong><p>Clear face, good lighting recommended</p></div>
+    <div class="preview-wrap" id="previewWrap"><img id="preview" alt="Preview"></div>
+    <div class="status" id="status"></div>
+    <button id="retryBtn">Try another photo</button>
+    <p class="disclaimer">Age estimation runs in your browser (face-api.js). Results are approximate. Submissions are saved to Supabase for review. This is a demo and not suitable for legal compliance.</p>
+  </div>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script>
+    const MODEL_URL = 'https://cdn.jsdelivr.net/gh/justadudewhohacks/face-api.js@0.22.2/weights/';
+    const SUPABASE_URL = 'https://cmjhecwwjoeqpcownkol.supabase.co';
+    const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNtamhlY3d3am9lcXBjb3dua29sIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTI3Nzk5MzAsImV4cCI6MjEwODM1NTkzMH0.ZEMxlOCSUMpO0ZSh53aN6G3jwQezEMU8DMv_9BRHvbA';
+    const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    let modelsLoaded = false;
+    const dropzone = document.getElementById('dropzone');
+    const fileInput = document.getElementById('fileInput');
+    const previewWrap = document.getElementById('previewWrap');
+    const preview = document.getElementById('preview');
+    const statusEl = document.getElementById('status');
+    const retryBtn = document.getElementById('retryBtn');
+    async function loadModels() {
+      if (modelsLoaded) return;
+      statusEl.className = 'status loading';
+      statusEl.textContent = 'Loading age estimation models…';
+      try {
+        await Promise.all([
+          faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+          faceapi.nets.ageGenderNet.loadFromUri(MODEL_URL)
+        ]);
+        modelsLoaded = true;
+        statusEl.style.display = 'none';
+      } catch (err) {
+        statusEl.className = 'status fail';
+        statusEl.textContent = 'Failed to load models. Check your connection and try again.';
+      }
+    }
+    function showStatus(type, html) {
+      statusEl.className = `status ${type}`;
+      statusEl.innerHTML = html;
+      statusEl.style.display = 'block';
+    }
+    async function submitToSupabase(age, filename, status) {
+      const { error } = await supabase.from('relay_age_submissions').insert({
+        estimated_age: age, status: status, photo_filename: filename || null, user_agent: navigator.userAgent
+      });
+      return !error;
+    }
+    async function processImage(file) {
+      if (!file || !file.type.startsWith('image/')) { showStatus('fail', 'Please select a valid image file.'); return; }
+      const url = URL.createObjectURL(file);
+      preview.src = url;
+      previewWrap.style.display = 'block';
+      dropzone.style.display = 'none';
+      retryBtn.style.display = 'block';
+      await loadModels();
+      if (!modelsLoaded) return;
+      showStatus('loading', 'Analyzing photo…');
+      try {
+        const img = new Image();
+        img.src = url;
+        await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = reject; });
+        const detection = await faceapi.detectSingleFace(img, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.4 })).withAgeAndGender();
+        if (!detection) { showStatus('warning', 'No clear face detected.<br>Try a photo with a well-lit, front-facing face.'); return; }
+        const age = Math.round(detection.age);
+        const isAdult = age >= 18;
+        const status = isAdult ? 'accepted_pending_review' : 'rejected';
+        const saved = await submitToSupabase(age, file.name, status);
+        if (isAdult) {
+          showStatus('success', `<div class="age-num">${age}</div><div>Estimated age</div><strong style="display:block;margin-top:12px;font-size:18px;">✓ Accepted — Pending Review</strong><p style="margin-top:8px;font-size:13px;color:var(--muted);">Your submission has been recorded and is awaiting manual review.</p>`);
+        } else {
+          showStatus('fail', `<div class="age-num">${age}</div><div>Estimated age</div><strong style="display:block;margin-top:12px;font-size:18px;">✗ Not 18+</strong>`);
+        }
+      } catch (err) { showStatus('fail', 'Error analyzing the image. Please try another photo.'); }
+    }
+    dropzone.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', (e) => { if (e.target.files[0]) processImage(e.target.files[0]); });
+    dropzone.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('dragover'); });
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+    dropzone.addEventListener('drop', (e) => { e.preventDefault(); dropzone.classList.remove('dragover'); if (e.dataTransfer.files[0]) processImage(e.dataTransfer.files[0]); });
+    retryBtn.addEventListener('click', () => { previewWrap.style.display = 'none'; dropzone.style.display = 'block'; retryBtn.style.display = 'none'; statusEl.style.display = 'none'; fileInput.value = ''; if (preview.src) URL.revokeObjectURL(preview.src); });
+    window.addEventListener('load', loadModels);
+  </script>
+</body>
+</html>

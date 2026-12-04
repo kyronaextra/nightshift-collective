@@ -24,10 +24,17 @@ Where AP2 / x402 setups break, and what this process does instead:
   Samples are not production. CREW_MODE defaults to demo. Demo never
   releases funds. Live mode has to be set on purpose.
 
+The settlement wallet is the merchant address from the server environment.
+A wallet, recipient, or chain on the request is ignored. This process never
+signs and never broadcasts a transfer. Live mode only marks a matching
+incoming transfer as released in the local ledger.
+
 Run:  python crew/relay_crew.py
 24/7: a Render background worker, start command `python crew/relay_crew.py`
 Env:  PORT, CREW_TOKEN, CREW_MODE=demo|live, DATABASE_PATH,
-      BASE_RPC_URL, WEBHOOK_URL, WEBHOOK_SECRET, POLL_SECONDS
+      MERCHANT_USDC_ADDRESS, MERCHANT_CHAIN, PROTOCOL_FEE_BPS,
+      FEE_RECIPIENT_ADDRESS, BASE_RPC_URL or RPC_URL (read-only, optional),
+      WEBHOOK_URL, WEBHOOK_SECRET, POLL_SECONDS
 """
 
 from __future__ import annotations
@@ -49,6 +56,19 @@ from urllib.parse import parse_qs, urlparse
 USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
 TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
 SAMPLE_WALLET = "0x1111111111111111111111111111111111111111"
+DEFAULT_MERCHANT_USDC_ADDRESS = "0xdb0857d91307703cca312fae7712e3c9dfe79e82"
+DEFAULT_PROTOCOL_FEE_BPS = 100
+# Native Circle USDC. The repo's listener and the Relay page were written for Base.
+CHAINS = {
+    "base": (8453, USDC_BASE, False, "Base"),
+    "base-sepolia": (84532, "0x036CbD53842c5426634e7929541eC2318f3dCF7e", True, "Base Sepolia"),
+    "arbitrum": (42161, "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", False, "Arbitrum One"),
+    "arbitrum-sepolia": (421614, "0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d", True, "Arbitrum Sepolia"),
+}
+PAYER_RECIPIENT_FIELDS = (
+    "wallet", "recipient", "destination", "to", "payee", "merchant",
+    "merchant_address", "merchantAddress",
+)
 SPREAD_BPS = {"venmo": 80, "cashapp": 95, "wise": 55, "revolut": 65}
 TERMINAL = {"released", "refunded", "expired"}
 ALLOWED = {
@@ -93,6 +113,104 @@ def cents_to_usdc_units(usd_cents: int, spread_bps: int) -> int:
     if usd_cents < 0 or not 0 <= spread_bps < 10_000:
         raise CrewError("Spread or amount is out of range.")
     return usd_cents * (10_000 - spread_bps)
+
+
+def _keccak256(data: bytes) -> bytes:
+    from Crypto.Hash import keccak
+
+    digest = keccak.new(digest_bits=256)
+    digest.update(data)
+    return digest.digest()
+
+
+def checksum_address(value: str) -> str:
+    """EIP-55 checksum. All-lowercase and all-uppercase hex are accepted."""
+    if not isinstance(value, str):
+        raise CrewError("Wallet address must be a string.")
+    raw = value.strip()
+    if not WALLET_RE.fullmatch(raw):
+        raise CrewError("Wallet address must be 0x followed by 40 hexadecimal characters.")
+    body = raw[2:]
+    if body.lower() == "0" * 40:
+        raise CrewError("Wallet address must be nonzero.")
+    lower = body.lower()
+    digest = _keccak256(lower.encode("ascii")).hex()
+    checksummed = "0x" + "".join(
+        char.upper() if int(digest[index], 16) >= 8 else char
+        for index, char in enumerate(lower)
+    )
+    mixed = body != lower and body != body.upper()
+    if mixed and raw != checksummed:
+        raise CrewError("Wallet address checksum does not match. Use the EIP-55 form or all lowercase.")
+    return checksummed
+
+
+def resolve_chain(name: str | None) -> dict:
+    key = (name or "base").strip().lower()
+    if key not in CHAINS:
+        raise CrewError("MERCHANT_CHAIN must be base, base-sepolia, arbitrum, or arbitrum-sepolia.")
+    chain_id, usdc, testnet, label = CHAINS[key]
+    return {
+        "name": key,
+        "label": label,
+        "chain_id": chain_id,
+        "usdc": checksum_address(usdc),
+        "testnet": testnet,
+    }
+
+
+def parse_fee_bps(value, default: int = DEFAULT_PROTOCOL_FEE_BPS) -> int:
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise CrewError("PROTOCOL_FEE_BPS must be an integer from 0 to 9999.")
+    if isinstance(value, str) and not value.strip().isdigit():
+        raise CrewError("PROTOCOL_FEE_BPS must be an integer from 0 to 9999.")
+    parsed = int(value)
+    if parsed < 0 or parsed >= 10_000:
+        raise CrewError("PROTOCOL_FEE_BPS must be an integer from 0 to 9999.")
+    return parsed
+
+
+def fee_units(amount_units: int, bps: int) -> int:
+    """Floor to a USDC base unit. The caller keeps the remainder."""
+    if isinstance(amount_units, bool) or isinstance(bps, bool):
+        raise CrewError("Fee math requires integers.")
+    if not isinstance(amount_units, int) or not isinstance(bps, int):
+        raise CrewError("Fee math requires integers.")
+    if amount_units < 0 or bps < 0 or bps >= 10_000:
+        raise CrewError("Fee inputs are out of range.")
+    return (amount_units * bps) // 10_000
+
+
+def settlement_amounts(usd_cents: int, spread_bps: int, protocol_fee_bps: int, fee_recipient_set: bool) -> dict:
+    gross = usd_cents * 10_000
+    spread = fee_units(gross, spread_bps)
+    after = gross - spread
+    protocol_fee = fee_units(after, protocol_fee_bps)
+    if fee_recipient_set and protocol_fee >= after:
+        raise CrewError("Protocol fee leaves nothing for the merchant.")
+    collected = bool(fee_recipient_set) and protocol_fee > 0
+    return {
+        "gross_usdc_units": gross,
+        "spread_usdc_units": spread,
+        "usdc_after_spread_units": after,
+        "protocol_fee_usdc_units": protocol_fee,
+        "fee_settlement_usdc_units": protocol_fee if collected else 0,
+        "merchant_usdc_units": after - protocol_fee if collected else after,
+        "fee_collected": collected,
+    }
+
+
+def payer_supplied_recipient(payload: dict) -> bool:
+    for field in PAYER_RECIPIENT_FIELDS:
+        if field not in payload:
+            continue
+        value = payload[field]
+        if value is None or value == "":
+            continue
+        return True
+    return False
 
 
 def quote_amount(amount: str, provider: str) -> dict:
@@ -176,7 +294,14 @@ class Store:
               status TEXT NOT NULL,
               expires_at INTEGER NOT NULL,
               receipt_json TEXT,
-              created_at INTEGER NOT NULL
+              created_at INTEGER NOT NULL,
+              protocol_fee_bps INTEGER NOT NULL DEFAULT 0,
+              protocol_fee_usdc_units INTEGER NOT NULL DEFAULT 0,
+              fee_settlement_usdc_units INTEGER NOT NULL DEFAULT 0,
+              fee_recipient TEXT,
+              merchant_chain TEXT,
+              gross_usdc_units INTEGER,
+              spread_usdc_units INTEGER
             );
             CREATE TABLE IF NOT EXISTS events (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -206,7 +331,23 @@ class Store:
             """
         )
         self.db.execute(OPEN_INDEX)
+        self._ensure_columns()
         self.db.commit()
+
+    def _ensure_columns(self) -> None:
+        wanted = (
+            ("protocol_fee_bps", "INTEGER NOT NULL DEFAULT 0"),
+            ("protocol_fee_usdc_units", "INTEGER NOT NULL DEFAULT 0"),
+            ("fee_settlement_usdc_units", "INTEGER NOT NULL DEFAULT 0"),
+            ("fee_recipient", "TEXT"),
+            ("merchant_chain", "TEXT"),
+            ("gross_usdc_units", "INTEGER"),
+            ("spread_usdc_units", "INTEGER"),
+        )
+        have = {row[1] for row in self.db.execute("PRAGMA table_info(mandates)")}
+        for name, decl in wanted:
+            if name not in have:
+                self.db.execute(f"ALTER TABLE mandates ADD COLUMN {name} {decl}")
 
     def trail_intact(self, task_id: str) -> bool:
         prev = "0" * 64
@@ -269,6 +410,14 @@ def canonical_event(row, status: str, now: int, note: str) -> dict:
         "usdc_units": row["usdc_units"],
         "unit": "usdc-base-6",
         "wallet": row["wallet"],
+        "merchant_address": row["wallet"],
+        "protocol_fee_bps": row["protocol_fee_bps"],
+        "protocol_fee_usdc_units": row["protocol_fee_usdc_units"],
+        "fee_settlement_usdc_units": row["fee_settlement_usdc_units"],
+        "fee_recipient": row["fee_recipient"],
+        "chain": row["merchant_chain"],
+        "gross_usdc_units": row["gross_usdc_units"],
+        "spread_usdc_units": row["spread_usdc_units"],
         "agent": row["agent"],
         "reference": row["reference"],
         "ref": row["ref"],
@@ -279,11 +428,44 @@ def canonical_event(row, status: str, now: int, note: str) -> dict:
 
 
 class Crew:
-    def __init__(self, store: Store, mode: str = "demo", rpc_url: str = "", webhook_url: str = "", webhook_secret: str = ""):
+    def __init__(
+        self,
+        store: Store,
+        mode: str = "demo",
+        rpc_url: str = "",
+        webhook_url: str = "",
+        webhook_secret: str = "",
+        merchant_address: str | None = None,
+        chain: str = "base",
+        protocol_fee_bps: int | str | None = None,
+        fee_recipient: str | None = None,
+    ):
         if mode not in {"demo", "live"}:
             raise CrewError("CREW_MODE must be demo or live.")
-        self.store = store
         self.mode = mode
+        chain_info = resolve_chain(chain)
+        self.chain_name = chain_info["name"]
+        self.chain_label = chain_info["label"]
+        self.chain_id = chain_info["chain_id"]
+        self.usdc_address = chain_info["usdc"]
+        self.testnet = chain_info["testnet"]
+        self.merchant_address = checksum_address(merchant_address or DEFAULT_MERCHANT_USDC_ADDRESS)
+        if self.usdc_address.lower() == self.merchant_address.lower():
+            raise CrewError("MERCHANT_USDC_ADDRESS cannot be the USDC contract.")
+        self.protocol_fee_bps = parse_fee_bps(protocol_fee_bps)
+        self.fee_recipient_same_as_merchant = False
+        if fee_recipient:
+            recipient = checksum_address(fee_recipient)
+            if recipient.lower() == self.merchant_address.lower():
+                self.fee_recipient = None
+                self.fee_recipient_same_as_merchant = True
+            else:
+                self.fee_recipient = recipient
+        else:
+            self.fee_recipient = None
+        if self.mode == "live" and self.merchant_address.lower() == SAMPLE_WALLET:
+            raise CrewError("The sample wallet is not a production destination.", 409)
+        self.store = store
         self.rpc_url = rpc_url
         self.webhook_url = webhook_url
         self.webhook_secret = webhook_secret
@@ -291,7 +473,19 @@ class Crew:
         self._stop = threading.Event()
 
     def health(self) -> dict:
-        return {"ok": True, "mode": self.mode, "releases": self.mode == "live", "jobs": self.jobs}
+        return {
+            "ok": True,
+            "mode": self.mode,
+            "releases": self.mode == "live",
+            "transfers": False,
+            "chain": self.chain_name,
+            "chain_id": self.chain_id,
+            "usdc": self.usdc_address,
+            "merchant": self.merchant_address,
+            "protocol_fee_bps": self.protocol_fee_bps,
+            "fee_recipient": self.fee_recipient,
+            "jobs": self.jobs,
+        }
 
     def create_mandate(self, payload: dict, now: int | None = None) -> dict:
         reject_keys(payload)
@@ -301,11 +495,15 @@ class Crew:
         if self.mode == "live" and isinstance(provider, str) and provider.lower().startswith(("mock", "sample", "test")):
             raise CrewError("Sample providers are not production.", 409)
         terms = quote_amount(str(payload.get("usd", "")).strip(), provider)
-        wallet = str(payload.get("wallet", "")).strip()
-        if not WALLET_RE.fullmatch(wallet) or wallet == "0x" + "0" * 40:
-            raise CrewError("Enter a nonzero Base wallet address with 40 hex characters after 0x.")
-        if self.mode == "live" and wallet.lower() == SAMPLE_WALLET:
-            raise CrewError("The sample wallet is not a production destination.", 409)
+        # The payer does not choose the destination. Client wallet, chain, and fee fields are ignored.
+        ignored = payer_supplied_recipient(payload)
+        wallet = self.merchant_address
+        amounts = settlement_amounts(
+            terms["usd_cents"],
+            terms["spread_bps"],
+            self.protocol_fee_bps,
+            self.fee_recipient is not None,
+        )
         agent = str(payload.get("agent") or "").strip()
         reference = str(payload.get("reference") or "").strip()
         if not agent or not reference or len(agent) > 80 or len(reference) > 80:
@@ -318,17 +516,50 @@ class Crew:
             try:
                 self.store.db.execute(
                     """INSERT INTO mandates
-                       (id, task_id, ref, provider, wallet, agent, reference, usd_cents, spread_bps, usdc_units, status, expires_at, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'awaiting_fiat', ?, ?)""",
-                    (mandate_id, task_id, ref, provider, wallet, agent, reference, terms["usd_cents"], terms["spread_bps"], terms["usdc_units"], now + QUOTE_TTL_MS, now),
+                       (id, task_id, ref, provider, wallet, agent, reference, usd_cents, spread_bps, usdc_units, status, expires_at, created_at,
+                        protocol_fee_bps, protocol_fee_usdc_units, fee_settlement_usdc_units, fee_recipient, merchant_chain, gross_usdc_units, spread_usdc_units)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'awaiting_fiat', ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        mandate_id, task_id, ref, provider, wallet, agent, reference,
+                        terms["usd_cents"], terms["spread_bps"], amounts["merchant_usdc_units"],
+                        now + QUOTE_TTL_MS, now, self.protocol_fee_bps,
+                        amounts["protocol_fee_usdc_units"], amounts["fee_settlement_usdc_units"],
+                        self.fee_recipient, self.chain_name, amounts["gross_usdc_units"],
+                        amounts["spread_usdc_units"],
+                    ),
                 )
             except sqlite3.IntegrityError as exc:
                 raise CrewError("This taskId already has an open mandate. Wait for a receipt.", 409) from exc
-            self.store.add_event(task_id, "awaiting_fiat", now, "quote locked")
+            note = "quote locked; settlement is the merchant wallet"
+            if ignored:
+                note += "; payer recipient ignored"
+            self.store.add_event(task_id, "awaiting_fiat", now, note)
             self.store.db.commit()
         self.jobs["clerk"]["last_ok"] = now
         self.jobs["clerk"]["last_error"] = ""
-        return {"taskId": task_id, "ref": ref, "status": "awaiting_fiat", **terms, "wallet": wallet, "agent": agent, "reference": reference, "mode": self.mode}
+        return {
+            "taskId": task_id,
+            "ref": ref,
+            "status": "awaiting_fiat",
+            "usd_cents": terms["usd_cents"],
+            "spread_bps": terms["spread_bps"],
+            "usdc_units": amounts["merchant_usdc_units"],
+            "unit": "usdc-base-6",
+            **amounts,
+            "protocol_fee_bps": self.protocol_fee_bps,
+            "wallet": wallet,
+            "merchant_address": wallet,
+            "fee_recipient": self.fee_recipient,
+            "chain": self.chain_name,
+            "chain_id": self.chain_id,
+            "usdc_contract": self.usdc_address,
+            "payer_recipient_ignored": ignored,
+            "settlement": "merchant",
+            "transfers": False,
+            "agent": agent,
+            "reference": reference,
+            "mode": self.mode,
+        }
 
     def check_request(self, payload: dict, now: int | None = None) -> dict:
         """Authenticity. The agent's request has to match the purchase the user named."""
@@ -430,16 +661,26 @@ class Crew:
         now = int(now if now is not None else time.time() * 1000)
         if not isinstance(tx, str) or not tx.startswith("0x"):
             raise CrewError("A transfer needs a transaction hash.")
+        if not isinstance(paid_units, int) or isinstance(paid_units, bool) or paid_units < 0:
+            raise CrewError("paid usdc_units must be a non-negative integer.")
         wallet = wallet.lower()
         with self.store.lock:
             if self.store.db.execute("SELECT 1 FROM seen_tx WHERE tx = ?", (tx,)).fetchone():
                 return {"matched": False, "reason": "already seen"}
+            # One merchant wallet receives every order, so match the exact amount first.
             row = self.store.db.execute(
                 """SELECT * FROM mandates
-                   WHERE lower(wallet) = ? AND status = 'awaiting_fiat'
+                   WHERE lower(wallet) = ? AND status = 'awaiting_fiat' AND usdc_units = ?
                    ORDER BY created_at ASC LIMIT 1""",
-                (wallet,),
+                (wallet, paid_units),
             ).fetchone()
+            if row is None:
+                row = self.store.db.execute(
+                    """SELECT * FROM mandates
+                       WHERE lower(wallet) = ? AND status = 'awaiting_fiat'
+                       ORDER BY created_at ASC LIMIT 1""",
+                    (wallet,),
+                ).fetchone()
             self.store.db.execute(
                 "INSERT INTO seen_tx(tx, task_id, usdc_units, at) VALUES(?, ?, ?, ?)",
                 (tx, row["task_id"] if row else None, paid_units, now),
@@ -476,7 +717,10 @@ class Crew:
                 "UPDATE mandates SET status = ?, receipt_json = ? WHERE id = ?",
                 (status, json.dumps(receipt, separators=(",", ":")), row["id"]),
             )
-            self.store.add_event(row["task_id"], "released", now, tx)
+            release_note = tx
+            if (row["fee_settlement_usdc_units"] or 0) > 0:
+                release_note = tx + "; merchant net matched; fee transfer is not sent or verified here"
+            self.store.add_event(row["task_id"], "released", now, release_note)
             self.store.db.commit()
         self.jobs["reconciler"]["last_ok"] = now
         self.jobs["reconciler"]["last_error"] = ""
@@ -514,7 +758,7 @@ class Crew:
         for wallet in wallets:
             padded = "0x" + wallet[2:].lower().zfill(64)
             logs = self._rpc("eth_getLogs", [{
-                "address": USDC_BASE,
+                "address": self.usdc_address,
                 "fromBlock": hex(start),
                 "toBlock": hex(head),
                 "topics": [TRANSFER_TOPIC, None, padded],
@@ -631,10 +875,12 @@ def make_handler(crew: Crew, token: str):
                 return self._send(200, {"rules": [
                     "Authorization: name the agent and the particular purchase. One open mandate per taskId.",
                     "Authenticity: a request must match that agent, purchase, payee, and both units.",
+                    "The payee is the configured merchant wallet. A payer-supplied recipient is ignored.",
                     "Accountability: events are append-only and hashed to the previous line.",
                     "Convert USD cents to USDC base units before any comparison.",
-                    "Private keys are refused. This process does not sign.",
-                    "Demo mode never releases. Live mode is explicit.",
+                    "The protocol fee is floored to USDC base units. It is deducted only when a fee address is set.",
+                    "Private keys are refused. This process does not sign or transfer.",
+                    "Demo mode never releases. Live mode records a release and still does not transfer.",
                 ]})
             if self.path.startswith("/account?"):
                 task_id = parse_qs(urlparse(self.path).query).get("taskId", [""])[0]
@@ -684,14 +930,27 @@ def main() -> None:
     host = os.environ.get("CREW_HOST", "0.0.0.0" if token else "127.0.0.1")
     port = int(os.environ.get("PORT", "8787"))
     path = os.environ.get("DATABASE_PATH", os.path.join(os.path.dirname(__file__), "relay.db"))
+    # No default mainnet RPC. The listener reads only when a URL is set, and it never sends.
+    rpc = os.environ.get("RPC_URL", "").strip() or os.environ.get("BASE_RPC_URL", "").strip()
+    fee = os.environ.get("FEE_RECIPIENT_ADDRESS", "").strip() or None
+    fee_bps_raw = os.environ.get("PROTOCOL_FEE_BPS")
+    fee_bps = None if fee_bps_raw is None or fee_bps_raw.strip() == "" else fee_bps_raw.strip()
+    merchant = os.environ.get("MERCHANT_USDC_ADDRESS", "").strip() or None
     crew = Crew(
         Store(path),
         mode=mode,
-        rpc_url=os.environ.get("BASE_RPC_URL", "https://mainnet.base.org"),
+        rpc_url=rpc,
         webhook_url=os.environ.get("WEBHOOK_URL", ""),
         webhook_secret=os.environ.get("WEBHOOK_SECRET", ""),
+        merchant_address=merchant,
+        chain=os.environ.get("MERCHANT_CHAIN", "base"),
+        protocol_fee_bps=fee_bps,
+        fee_recipient=fee,
     )
-    print(f"night shift listening on {host}:{port} mode={mode}", flush=True)
+    print(
+        f"night shift listening on {host}:{port} mode={mode} chain={crew.chain_name} merchant={crew.merchant_address} transfers=false",
+        flush=True,
+    )
     serve(crew, host, port, token)
 
 

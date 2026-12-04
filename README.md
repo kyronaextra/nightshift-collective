@@ -1,6 +1,8 @@
-# NightShift Collective
+# NightShift — Invoice Checkout
 
-Website files and a small Express checkout server for NightShift.
+An Express website server with Stripe invoice-checkout and webhook routes.
+
+This is `kyronaextra/nightshift-collective`. The portfolio website and separate Relay test-checkout project live in [NIGHTSHIFTCOLLECTIVE](https://github.com/kyronaextra/NIGHTSHIFTCOLLECTIVE).
 
 ## Structure
 
@@ -14,11 +16,6 @@ Website files and a small Express checkout server for NightShift.
 
 ## Run the server
 
-```bash
-npm install
-npm start
-```
-
 Configure environment variables before starting:
 
 | Variable | Purpose |
@@ -28,7 +25,14 @@ Configure environment variables before starting:
 | `RENDER_EXTERNAL_URL` | Absolute base URL for checkout return URLs |
 | `PORT` | Server port; defaults to 3000 |
 
-Keep credentials out of Git and browser code.
+Keep credentials out of Git and browser code. With those variables set:
+
+```bash
+npm install
+npm start
+```
+
+Open http://localhost:3000 when using the default port.
 
 ## Request flow
 

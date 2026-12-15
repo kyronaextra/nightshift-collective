@@ -1,49 +1,63 @@
-# NightShift — Invoice Checkout
+# NightShift Collective / Relay Checkout
 
-An Express website server with Stripe invoice-checkout and webhook routes.
+**Test-mode payment integration and quote infrastructure.**
 
-This is `kyronaextra/nightshift-collective`. The portfolio website and separate Relay test-checkout project live in [NIGHTSHIFTCOLLECTIVE](https://github.com/kyronaextra/NIGHTSHIFTCOLLECTIVE).
+An Express server that validates payment quotes, creates Stripe test Checkout Sessions and verifies webhook signatures. Separate from the Sovereign Nexus verification engine.
 
-## Structure
+> Test mode only. Live Stripe keys are refused. Checkout and webhook handling do not transfer USDC or fulfill orders.
 
-| Path | Purpose |
+## Architecture
+
+```mermaid
+flowchart LR
+    C["Client"] --> Q["Relay quote validation"]
+    Q --> S["Stripe test checkout"]
+    S --> W["Signed webhook"]
+    W --> R["Acknowledgment / transferred: false"]
+    classDef gold fill:#15130f,stroke:#c6a36b,color:#f1ede6
+    class Q,S,W,R gold
+```
+
+## API
+
+| Route | Purpose |
 | --- | --- |
-| `index.html` | Root website page |
-| `public/` | Static files served by Express |
-| `server.js` | Express server, Stripe checkout and webhook routes |
-| `crew/` | Additional site files |
-| `package.json` | Dependencies and start command |
+| GET /api/relay/config | Public configuration and test-mode status |
+| POST /api/relay/quote | Validated payment quote |
+| POST /api/relay/checkout | Create test Checkout Session |
+| POST /create-checkout | Compatibility checkout route |
+| POST /webhook | Verify Stripe signature and acknowledge event |
 
-## Run the server
+Merchant and fee information is included as metadata; it does not initiate a stablecoin transfer. A browser success parameter is not evidence of payment or fulfillment.
 
-Configure environment variables before starting:
+## Run locally
 
-| Variable | Purpose |
-| --- | --- |
-| `STRIPE_SECRET_KEY` | Server-side Stripe API key; use a test key for development |
-| `STRIPE_WEBHOOK_SECRET` | Signature verification for `POST /webhook` |
-| `RENDER_EXTERNAL_URL` | Absolute base URL for checkout return URLs |
-| `PORT` | Server port; defaults to 3000 |
+Install dependencies and run the included test suite:
 
-Keep credentials out of Git and browser code. With those variables set:
-
-```bash
+```sh
 npm install
+npm test
 npm start
 ```
 
-Open http://localhost:3000 when using the default port.
+Open http://localhost:3000 by default. The server can start without live payment credentials; Checkout requires a configured Stripe test key. Configure merchant and chain parameters as required by `relay/settlement.js`.
 
-## Request flow
+| Environment variable | Purpose |
+| --- | --- |
+| STRIPE_SECRET_KEY | Stripe test API key |
+| STRIPE_WEBHOOK_SECRET | Signature verification |
+| PUBLIC_BASE_URL / RENDER_EXTERNAL_URL | Checkout return URLs |
+| PORT | Server port (default 3000) |
 
-1. Express serves `public/`.
-2. `POST /create-checkout` accepts a USD amount and creates a Stripe Checkout Session.
-3. `POST /webhook` verifies the Stripe signature and logs the event type.
+Keep all credentials outside Git and browser code.
 
-The webhook currently acknowledges events; it does not implement order fulfillment. A success query parameter is not payment verification.
+## Source
 
-## Deployment
+- `server.js`: HTTP routes, Stripe session creation and webhook handling.
+- `relay/settlement.js`: quote and settlement configuration logic.
+- `relay/settlement.test.js` and `relay/server.test.js`: test suite.
+- `public/`: website assets.
 
-The Node checkout server requires a web service. Static hosting can serve HTML but cannot run its checkout or webhook routes.
+Deploy using a Node web service rather than static hosting if the API is required.
 
-The portfolio publishing project is maintained separately in [NIGHTSHIFTCOLLECTIVE](https://github.com/kyronaextra/NIGHTSHIFTCOLLECTIVE). Check which service and repository a domain uses before changing deployment settings.
+[Founder profile](https://github.com/kyronaextra) · [Sovereign Nexus](https://github.com/kyronaextra/sovereign-nexus)

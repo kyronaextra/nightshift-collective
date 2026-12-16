@@ -2,13 +2,15 @@
 
 **Test-mode payment integration and quote infrastructure.**
 
-An Express server that validates payment quotes, creates Stripe test Checkout Sessions and verifies webhook signatures. Separate from the Sovereign Nexus verification engine.
+Express server that validates payment quotes, creates Stripe test Checkout Sessions and verifies webhook signatures.
 
-> Test mode only. Live Stripe keys are refused. Checkout and webhook handling do not transfer USDC or fulfill orders.
+Separate from the Sovereign Nexus verification engine. for the low-risk index. 
+
+>  Checkout and webhook handling do not transfer USDC or fulfill orders. you can config that yourself 
 
 ## Architecture
 
-```mermaid
+``mermaid 🧜‍♀️ 
 flowchart LR
     C["Client"] --> Q["Relay quote validation"]
     Q --> S["Stripe test checkout"]
